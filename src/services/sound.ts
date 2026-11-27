@@ -1,11 +1,12 @@
 // Web Audio API synthesizers for Duolingo-style sound effects + Native Neural & Online English Voice Engine
 // Guaranteed 100% Native English pronunciation (never falls back to Spanish OS voices)
+import { audioStorage } from './audioStorage';
 
 export type NeuralEnglishVoiceId =
   | 'en_us_001'
+  | 'en_us_002'
   | 'en_us_006'
   | 'en_uk_001'
-  | 'en_uk_003'
   | 'en_au_001';
 
 export interface CharacterVoiceProfile {
@@ -55,14 +56,14 @@ export const CHARACTER_VOICES: CharacterVoiceProfile[] = [
   {
     id: 'sophia',
     name: 'Sophia (UK)',
-    accentLabel: 'British English',
+    accentLabel: 'British & Academic English',
     avatar: '👩‍🏫',
     role: 'Profesora de gramática y fonética (Cambridge)',
     gender: 'female',
     lang: 'en-GB',
-    neuralVoiceId: 'en_uk_003',
+    neuralVoiceId: 'en_us_002',
     youdaoType: 1,
-    pitch: 1.03,
+    pitch: 1.04,
     rate: 0.94,
     samplePhrase: 'Welcome to class! Pay close attention to the vowel sounds and intonation.',
   },
@@ -470,6 +471,10 @@ class SoundService {
         for (let i = 0; i < len; i++) {
           bytes[i] = binaryString.charCodeAt(i);
         }
+        // Persist MP3 blob in IndexedDB for offline playback
+        audioStorage
+          .saveAudio(profile.id, cleanText, new Blob([bytes], { type: 'audio/mpeg' }))
+          .catch(() => {});
         decodedBuffer = await ctx.decodeAudioData(bytes.buffer.slice(0));
         this.neuralBufferCache.set(cacheKey, decodedBuffer);
       }
@@ -589,6 +594,46 @@ class SoundService {
     const speechId = this.currentSpeechId;
     const profile = this.getCharacterProfile(speakerOrVoiceId);
     const effectiveRate = customRate ?? profile.rate;
+
+    // 0. Offline-first: check IndexedDB local audio storage
+    const storedRecord = await audioStorage.getAudio(profile.id, cleanText);
+    if (this.currentSpeechId !== speechId) return;
+    if (storedRecord) {
+      const playedLocal = await new Promise<boolean>((resolve) => {
+        try {
+          const objectUrl = URL.createObjectURL(storedRecord.blob);
+          const audio = new Audio(objectUrl);
+          this.activeAudio = audio;
+          if ('preservesPitch' in audio) (audio as any).preservesPitch = true;
+          audio.defaultPlaybackRate = effectiveRate;
+          audio.playbackRate = effectiveRate;
+          audio.volume = 0.95;
+          const cleanup = () => {
+            URL.revokeObjectURL(objectUrl);
+            if (this.activeAudio === audio) this.activeAudio = null;
+          };
+          audio.onended = () => {
+            cleanup();
+            resolve(true);
+          };
+          audio.onerror = () => {
+            cleanup();
+            resolve(false);
+          };
+          audio.play().catch(() => {
+            cleanup();
+            resolve(false);
+          });
+        } catch {
+          resolve(false);
+        }
+      });
+      if (this.currentSpeechId !== speechId) return;
+      if (playedLocal) {
+        if (onEnd) onEnd();
+        return;
+      }
+    }
 
     // 1. Try Neural English Voice (Emily US, Oliver UK, Sophia UK, Liam US, Chloe AU)
     const playedNeural = await this.playNeuralEnglishVoice(

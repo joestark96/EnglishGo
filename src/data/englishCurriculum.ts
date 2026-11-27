@@ -2387,7 +2387,7 @@ function buildUnitFromBlueprint(bp: UnitBlueprint): Unit {
         id: `ex-u${bp.id}-diag-mc`,
         type: 'multiple-choice',
         prompt: `Según el diálogo "${bp.dialogueTitle}", ¿qué frase apareció en la conversación?`,
-        englishVoiceText: bp.dialogueLines[0].english,
+        promptSub: `Pista: "${bp.dialogueLines[0].spanish}"`,
         options: [
           { id: 'opt-1', text: bp.dialogueLines[0].english, isCorrect: true },
           { id: 'opt-2', text: 'The museum is closed on bank holidays.', isCorrect: false },

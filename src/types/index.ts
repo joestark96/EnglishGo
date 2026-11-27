@@ -3,7 +3,8 @@ export type ExerciseType =
   | 'word-order'
   | 'match-pairs'
   | 'listening'
-  | 'dialogue-reading';
+  | 'dialogue-reading'
+  | 'speaking';
 
 export interface DialogueLine {
   speaker: string;
@@ -41,6 +42,8 @@ export interface Exercise {
   dialogueTitle?: string;          // For dialogue-reading
   dialogueContext?: string;        // For dialogue-reading
   dialogueLines?: DialogueLine[];  // For dialogue-reading
+  speakingTranslation?: string;    // For speaking exercise
+  speakingIpa?: string;            // For speaking exercise
   explanation: string;
 }
 

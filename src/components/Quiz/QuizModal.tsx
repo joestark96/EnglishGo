@@ -1,8 +1,28 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { LessonNode, UserProfile, Exercise, ExerciseOption, MatchPair } from '../../types';
-import { X, Heart, Check, AlertCircle, Volume2, Award, ArrowRight, ShieldAlert } from 'lucide-react';
+import {
+  X,
+  Heart,
+  Check,
+  AlertCircle,
+  Volume2,
+  Award,
+  ArrowRight,
+  ShieldAlert,
+  Mic,
+  BookOpen,
+  Flame,
+  Snail,
+  Keyboard,
+} from 'lucide-react';
 import { sound } from '../../services/sound';
 import { SpeechPracticeButton } from '../SpeechPracticeButton';
+import {
+  calculateSimilarityScore,
+  isSpeechRecognitionSupported,
+  recognizeEnglishSpeech,
+} from '../../services/speechService';
+import { unitTheories } from '../../data/theoryData';
 import confetti from 'canvas-confetti';
 
 interface QuizModalProps {
@@ -33,7 +53,20 @@ export const QuizModal: React.FC<QuizModalProps> = ({
 
   const [status, setStatus] = useState<'idle' | 'correct' | 'incorrect'>('idle');
   const [mistakes, setMistakes] = useState(0);
+  const [streak, setStreak] = useState(0);
+  const [showTheoryTip, setShowTheoryTip] = useState(false);
   const [isFinished, setIsFinished] = useState(false);
+
+  // Speaking exercise state
+  const [isSpeakingListening, setIsSpeakingListening] = useState(false);
+  const [spokenTranscript, setSpokenTranscript] = useState('');
+  const [speakingScore, setSpeakingScore] = useState<number | null>(null);
+  const [speakingError, setSpeakingError] = useState<string | null>(null);
+  const [showWrittenFallback, setShowWrittenFallback] = useState(false);
+  const [writtenInput, setWrittenInput] = useState('');
+  const stopRecognitionRef = useRef<(() => void) | null>(null);
+
+  const unitTheory = unitTheories.find((u) => u.unitId === lesson.unitId);
 
   const exercises = lesson.exercises || [];
   const currentExercise: Exercise | undefined = exercises[currentIndex];
@@ -119,7 +152,55 @@ export const QuizModal: React.FC<QuizModalProps> = ({
     if (currentExercise.type === 'word-order') {
       return (currentExercise.correctSentence || []).join(' ');
     }
+    if (currentExercise.type === 'speaking') {
+      return currentExercise.englishVoiceText || '';
+    }
     return '';
+  };
+
+  const handleStartSpeaking = () => {
+    if (!currentExercise?.englishVoiceText) return;
+    sound.playTap();
+    setSpeakingError(null);
+    setSpokenTranscript('');
+    setSpeakingScore(null);
+
+    if (!isSpeechRecognitionSupported()) {
+      setSpeakingError(
+        'Tu navegador no soporta reconocimiento de voz directo. Puedes escribir la frase abajo para practicar.'
+      );
+      setShowWrittenFallback(true);
+      return;
+    }
+
+    setIsSpeakingListening(true);
+    const target = currentExercise.englishVoiceText;
+    stopRecognitionRef.current = recognizeEnglishSpeech(
+      (transcript, isFinal) => {
+        setSpokenTranscript(transcript);
+        const score = calculateSimilarityScore(transcript, target);
+        setSpeakingScore(score);
+        if (isFinal) {
+          setIsSpeakingListening(false);
+          if (score >= 65) {
+            sound.playCorrect();
+            setStatus('correct');
+            setStreak((s) => s + 1);
+          } else {
+            sound.playIncorrect();
+          }
+        }
+      },
+      (errMsg) => {
+        setIsSpeakingListening(false);
+        setSpeakingError(errMsg);
+      }
+    );
+  };
+
+  const handleStopSpeaking = () => {
+    stopRecognitionRef.current?.();
+    setIsSpeakingListening(false);
   };
 
   const handleCheck = () => {
@@ -145,14 +226,27 @@ export const QuizModal: React.FC<QuizModalProps> = ({
       isCorrect = normalizedBuilt === normalizedCorrect;
     } else if (currentExercise.type === 'match-pairs') {
       isCorrect = matchedPairIds.length === (currentExercise.pairs?.length || 0);
+    } else if (currentExercise.type === 'speaking') {
+      if (showWrittenFallback && writtenInput.trim()) {
+        const score = calculateSimilarityScore(
+          writtenInput,
+          currentExercise.englishVoiceText || ''
+        );
+        setSpeakingScore(score);
+        isCorrect = score >= 70;
+      } else {
+        isCorrect = (speakingScore ?? 0) >= 65;
+      }
     }
 
     if (isCorrect) {
       sound.playCorrect();
       setStatus('correct');
+      setStreak((s) => s + 1);
     } else {
       sound.playIncorrect();
       setStatus('incorrect');
+      setStreak(0);
       setMistakes((m) => m + 1);
       if (!isJumpAhead && !isPractice) {
         onLoseHeart();
@@ -172,12 +266,19 @@ export const QuizModal: React.FC<QuizModalProps> = ({
     }
 
     if (currentIndex + 1 < exercises.length) {
+      stopRecognitionRef.current?.();
       setCurrentIndex((i) => i + 1);
       setSelectedOptionId('');
       setSelectedWords([]);
       setMatchedPairIds([]);
       setSelectedLeftId(null);
       setSelectedRightId(null);
+      setIsSpeakingListening(false);
+      setSpokenTranscript('');
+      setSpeakingScore(null);
+      setSpeakingError(null);
+      setShowWrittenFallback(false);
+      setWrittenInput('');
       setStatus('idle');
     } else {
       sound.playLessonComplete();
@@ -288,7 +389,11 @@ export const QuizModal: React.FC<QuizModalProps> = ({
       : currentExercise.type === 'word-order' && selectedWords.length === 0
       ? true
       : currentExercise.type === 'match-pairs' &&
-        matchedPairIds.length < (currentExercise.pairs?.length || 0);
+        matchedPairIds.length < (currentExercise.pairs?.length || 0)
+      ? true
+      : currentExercise.type === 'speaking' &&
+        (speakingScore === null || speakingScore < 65) &&
+        !(showWrittenFallback && writtenInput.trim().length > 0);
 
   return (
     <div className="fixed inset-0 bg-white dark:bg-[#131f24] dark:text-gray-100 z-[100] flex flex-col justify-between overflow-y-auto">
@@ -307,6 +412,24 @@ export const QuizModal: React.FC<QuizModalProps> = ({
             style={{ width: `${progressPercent}%` }}
           />
         </div>
+        {unitTheory && (
+          <button
+            type="button"
+            onClick={() => {
+              sound.playTap();
+              setShowTheoryTip((prev) => !prev);
+            }}
+            className={`flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-extrabold border transition shrink-0 ${
+              showTheoryTip
+                ? 'bg-duo-blue text-white border-duo-blue'
+                : 'bg-duo-blue/10 text-duo-blue border-duo-blue/30 hover:bg-duo-blue/20'
+            }`}
+            title="Ver resumen de teoría de esta unidad"
+          >
+            <BookOpen className="w-4 h-4" />
+            <span className="hidden sm:inline">Teoría</span>
+          </button>
+        )}
         {isJumpAhead ? (
           <div className="flex items-center gap-1.5 text-duo-purple font-extrabold bg-purple-100 dark:bg-purple-900/40 px-3 py-1 rounded-xl text-sm">
             <span>Escudos: {Math.max(0, 3 - mistakes)}/3</span>
@@ -323,15 +446,55 @@ export const QuizModal: React.FC<QuizModalProps> = ({
         )}
       </div>
 
+      {/* Collapsible In-Lesson Theory Tip */}
+      {showTheoryTip && unitTheory && (
+        <div className="max-w-xl w-full mx-auto px-4 pt-3">
+          <div className="p-4 rounded-2xl bg-blue-50 dark:bg-blue-950/50 border-2 border-duo-blue/30 text-left space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-extrabold uppercase text-duo-blue">
+                Guía Rápida • Unidad {unitTheory.unitId}
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowTheoryTip(false)}
+                className="text-xs font-bold text-gray-500 hover:text-gray-800 dark:hover:text-white"
+              >
+                Cerrar ✕
+              </button>
+            </div>
+            {unitTheory.sections.slice(0, 2).map((sec) => (
+              <div key={sec.id} className="text-xs space-y-1 border-t border-duo-blue/15 pt-2">
+                <div className="font-extrabold text-gray-800 dark:text-white">{sec.title}</div>
+                <p className="text-gray-600 dark:text-gray-300">{sec.summary}</p>
+                {sec.formula && (
+                  <div className="font-mono text-[11px] bg-white/80 dark:bg-gray-900/60 px-2.5 py-1 rounded-lg text-duo-blue-dark dark:text-blue-200 font-bold">
+                    {sec.formula}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Exercise Body */}
       <div className="max-w-xl w-full mx-auto px-6 py-4 flex-1 flex flex-col justify-center">
-        <span className="text-xs font-extrabold uppercase tracking-wider text-duo-blue mb-1">
-          {currentExercise.type === 'dialogue-reading' && 'Diálogo y Lectura Situacional'}
-          {currentExercise.type === 'listening' && 'Comprensión Auditiva'}
-          {currentExercise.type === 'multiple-choice' && 'Selección Múltiple'}
-          {currentExercise.type === 'word-order' && 'Ordena la Oración'}
-          {currentExercise.type === 'match-pairs' && 'Empareja los Pares'}
-        </span>
+        <div className="flex items-center justify-between gap-2 mb-1">
+          <span className="text-xs font-extrabold uppercase tracking-wider text-duo-blue">
+            {currentExercise.type === 'dialogue-reading' && 'Diálogo y Lectura Situacional'}
+            {currentExercise.type === 'listening' && 'Comprensión Auditiva'}
+            {currentExercise.type === 'multiple-choice' && 'Selección Múltiple'}
+            {currentExercise.type === 'word-order' && 'Ordena la Oración'}
+            {currentExercise.type === 'match-pairs' && 'Empareja los Pares'}
+            {currentExercise.type === 'speaking' && 'Práctica de Voz (Speaking)'}
+          </span>
+          {streak >= 2 && (
+            <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-600 dark:text-amber-300 text-xs font-black animate-bounce">
+              <Flame className="w-3.5 h-3.5 fill-current" />
+              {streak} seguidas
+            </span>
+          )}
+        </div>
 
         <h2 className="text-xl sm:text-2xl font-extrabold text-gray-800 dark:text-gray-100 mb-2">
           {currentExercise.prompt}
@@ -343,29 +506,173 @@ export const QuizModal: React.FC<QuizModalProps> = ({
         )}
 
         {/* Speaker / Audio Prompt */}
-        {currentExercise.englishVoiceText && currentExercise.type !== 'dialogue-reading' && (
-          <div className="flex items-center gap-4 mb-6 p-4 bg-duo-blue/10 border-2 border-duo-blue/30 rounded-2xl">
-            <button
-              onClick={() => sound.speakEnglish(currentExercise.englishVoiceText!)}
-              aria-label="Reproducir pronunciación en inglés"
-              className="w-14 h-14 bg-duo-blue hover:bg-duo-blue-dark text-white rounded-2xl flex items-center justify-center shadow-duo-blue active:translate-y-1 transition-all shrink-0"
-            >
-              <Volume2 className="w-7 h-7" />
-            </button>
-            <div className="flex-1">
-              {currentExercise.type === 'listening' ? (
-                <p className="text-sm font-bold text-duo-blue-dark dark:text-duo-blue">
-                  Pulsa el altavoz para escuchar la frase en inglés
-                </p>
-              ) : (
-                <p className="text-lg font-extrabold text-gray-800 dark:text-white">
-                  {currentExercise.englishVoiceText}
-                </p>
+        {currentExercise.englishVoiceText &&
+          currentExercise.type !== 'dialogue-reading' &&
+          currentExercise.type !== 'speaking' && (
+            <div className="flex items-center gap-3 mb-6 p-4 bg-duo-blue/10 border-2 border-duo-blue/30 rounded-2xl">
+              <button
+                onClick={() => sound.speakEnglish(currentExercise.englishVoiceText!)}
+                aria-label="Reproducir pronunciación en inglés"
+                className="w-14 h-14 bg-duo-blue hover:bg-duo-blue-dark text-white rounded-2xl flex items-center justify-center shadow-duo-blue active:translate-y-1 transition-all shrink-0"
+              >
+                <Volume2 className="w-7 h-7" />
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  sound.speakEnglish(currentExercise.englishVoiceText!, undefined, 0.7)
+                }
+                aria-label="Escuchar más despacio"
+                title="Escuchar lento (0.7x)"
+                className="w-11 h-11 bg-white dark:bg-gray-800 border-2 border-duo-blue/40 text-duo-blue rounded-2xl flex items-center justify-center hover:bg-duo-blue/10 active:translate-y-0.5 transition-all shrink-0"
+              >
+                <Snail className="w-5 h-5" />
+              </button>
+              <div className="flex-1">
+                {currentExercise.type === 'listening' ||
+                currentExercise.type === 'word-order' ||
+                currentExercise.options?.some(
+                  (o) =>
+                    o.text.trim().toLowerCase() ===
+                    currentExercise.englishVoiceText?.trim().toLowerCase()
+                ) ? (
+                  <p className="text-sm font-bold text-duo-blue-dark dark:text-duo-blue">
+                    {currentExercise.type === 'word-order'
+                      ? 'Pulsa el altavoz si quieres escuchar la pronunciación'
+                      : 'Pulsa el altavoz para escuchar (o 🐢 para velocidad lenta)'}
+                  </p>
+                ) : (
+                  <p className="text-lg font-extrabold text-gray-800 dark:text-white">
+                    {currentExercise.englishVoiceText}
+                  </p>
+                )}
+              </div>
+              {currentExercise.type !== 'listening' &&
+                currentExercise.type !== 'word-order' &&
+                !currentExercise.options?.some(
+                  (o) =>
+                    o.text.trim().toLowerCase() ===
+                    currentExercise.englishVoiceText?.trim().toLowerCase()
+                ) && (
+                  <SpeechPracticeButton targetText={currentExercise.englishVoiceText} compact />
+                )}
+            </div>
+          )}
+
+        {/* SPEAKING EXERCISE (VOICE RECOGNITION) */}
+        {currentExercise.type === 'speaking' && currentExercise.englishVoiceText && (
+          <div className="space-y-4">
+            <div className="p-5 rounded-3xl bg-gradient-to-br from-pink-500/10 to-purple-500/10 border-2 border-pink-400/30 space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex-1">
+                  <div className="text-xl font-black text-gray-800 dark:text-white leading-snug">
+                    {currentExercise.englishVoiceText}
+                  </div>
+                  {userProfile.showIpa && currentExercise.speakingIpa && (
+                    <div className="text-xs font-mono text-purple-600 dark:text-purple-300 mt-1">
+                      {currentExercise.speakingIpa}
+                    </div>
+                  )}
+                  {currentExercise.speakingTranslation && (
+                    <div className="text-xs font-bold text-gray-500 dark:text-gray-400 mt-1">
+                      “{currentExercise.speakingTranslation}”
+                    </div>
+                  )}
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => sound.speakEnglish(currentExercise.englishVoiceText!)}
+                    aria-label="Escuchar frase"
+                    className="p-3 rounded-2xl bg-duo-blue text-white hover:bg-duo-blue-dark transition"
+                  >
+                    <Volume2 className="w-5 h-5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      sound.speakEnglish(currentExercise.englishVoiceText!, undefined, 0.7)
+                    }
+                    aria-label="Escuchar lento"
+                    title="Escuchar lento (0.7x)"
+                    className="p-3 rounded-2xl bg-white dark:bg-gray-800 border border-duo-blue/40 text-duo-blue hover:bg-duo-blue/10 transition"
+                  >
+                    <Snail className="w-5 h-5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex flex-col items-center gap-3 py-2">
+              <button
+                type="button"
+                disabled={status !== 'idle'}
+                onClick={isSpeakingListening ? handleStopSpeaking : handleStartSpeaking}
+                className={`w-full py-4 px-6 rounded-2xl font-extrabold text-base flex items-center justify-center gap-3 transition-all ${
+                  isSpeakingListening
+                    ? 'bg-duo-red text-white animate-pulse shadow-duo-red'
+                    : 'bg-pink-500 hover:bg-pink-600 text-white shadow-lg'
+                } disabled:opacity-60`}
+              >
+                <Mic className="w-6 h-6" />
+                <span>
+                  {isSpeakingListening
+                    ? 'Escuchando... (pulsa para detener)'
+                    : spokenTranscript
+                    ? 'VOLVER A INTENTAR CON MICRÓFONO'
+                    : 'PULSAR Y HABLAR EN INGLÉS'}
+                </span>
+              </button>
+
+              {spokenTranscript && (
+                <div className="w-full p-4 rounded-2xl border-2 border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800/60">
+                  <div className="flex items-center justify-between text-xs font-extrabold mb-1">
+                    <span className="text-gray-500 dark:text-gray-400">Lo que escuchamos:</span>
+                    {speakingScore !== null && (
+                      <span
+                        className={
+                          speakingScore >= 65 ? 'text-duo-green' : 'text-amber-500'
+                        }
+                      >
+                        Similitud: {speakingScore}% {speakingScore >= 65 ? '✓' : '(meta: 65%+)'}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-sm font-bold text-gray-800 dark:text-white">
+                    “{spokenTranscript}”
+                  </p>
+                </div>
+              )}
+
+              {speakingError && (
+                <p className="text-xs font-bold text-duo-red text-center">{speakingError}</p>
+              )}
+
+              {status === 'idle' && (
+                <button
+                  type="button"
+                  onClick={() => setShowWrittenFallback((v) => !v)}
+                  className="text-xs font-bold text-gray-500 hover:text-duo-blue flex items-center gap-1.5"
+                >
+                  <Keyboard className="w-3.5 h-3.5" />
+                  <span>
+                    {showWrittenFallback
+                      ? 'Ocultar modo escrito'
+                      : 'No puedo usar el micrófono ahora (escribir frase)'}
+                  </span>
+                </button>
+              )}
+
+              {showWrittenFallback && status === 'idle' && (
+                <input
+                  type="text"
+                  value={writtenInput}
+                  onChange={(e) => setWrittenInput(e.target.value)}
+                  placeholder="Escribe la frase en inglés exactamente..."
+                  className="w-full px-4 py-3 rounded-2xl border-2 border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm font-bold text-gray-800 dark:text-white focus:border-duo-blue outline-none"
+                />
               )}
             </div>
-            {currentExercise.type !== 'listening' && (
-              <SpeechPracticeButton targetText={currentExercise.englishVoiceText} compact />
-            )}
           </div>
         )}
 

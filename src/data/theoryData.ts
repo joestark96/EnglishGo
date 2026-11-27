@@ -4,6 +4,12 @@ export interface TheoryExample {
   spanish: string;
 }
 
+export interface CommonMistake {
+  wrong: string;
+  right: string;
+  note: string;
+}
+
 export interface TheorySection {
   id: string;
   title: string;
@@ -12,6 +18,8 @@ export interface TheorySection {
   summary: string;
   content: string[];
   formula?: string;
+  commonMistakes?: CommonMistake[];
+  cambridgeTip?: string;
   examples: TheoryExample[];
 }
 
@@ -24,7 +32,9 @@ export interface UnitTheory {
   sections: TheorySection[];
 }
 
-export const unitTheories: UnitTheory[] = [
+import { mergeCambridgeTheory } from './cambridgeTheorySupplement';
+
+const baseUnitTheories: UnitTheory[] = [
   {
     unitId: 0,
     stageLabel: 'Fonética & IPA',
@@ -633,3 +643,5 @@ export const unitTheories: UnitTheory[] = [
     ]
   }
 ];
+
+export const unitTheories: UnitTheory[] = mergeCambridgeTheory(baseUnitTheories);

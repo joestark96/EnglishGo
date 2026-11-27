@@ -221,9 +221,45 @@ export function expandLessonExercises(
     1,
     targetCount - dialogueExercises.length - nonDialogueBase.length
   );
-  const selectedGen = shuffle(generatedExercises).slice(0, desiredNonDialogue);
 
-  const randomizedNonDialogue = [...nonDialogueBase, ...selectedGen]
+  // Build 1-2 dedicated Speaking (voice recognition) exercises for the lesson
+  const speakingCandidates: Exercise[] = [];
+  unitDialogueLines.forEach((line, idx) => {
+    const cleanEn = cleanEnglishForSpeech(line.english);
+    if (cleanEn && cleanEn.split(/\s+/).length >= 3 && cleanEn.split(/\s+/).length <= 14) {
+      speakingCandidates.push({
+        id: `gen-speak-dlg-${node.id}-${idx}`,
+        type: 'speaking',
+        prompt: 'Pronuncia esta frase en voz alta en inglés:',
+        englishVoiceText: cleanEn,
+        speakingIpa: line.ipa,
+        speakingTranslation: line.spanish,
+        explanation: `Frase practicada: "${cleanEn}" (${line.spanish}).`,
+      });
+    }
+  });
+  if (speakingCandidates.length === 0) {
+    unitVocab.slice(0, 3).forEach((v, idx) => {
+      const target = cleanEnglishForSpeech(v.exampleEn || v.english);
+      if (target) {
+        speakingCandidates.push({
+          id: `gen-speak-voc-${node.id}-${idx}`,
+          type: 'speaking',
+          prompt: 'Pronuncia esta frase en voz alta en inglés:',
+          englishVoiceText: target,
+          speakingIpa: v.ipa,
+          speakingTranslation: v.exampleEs || v.spanish,
+          explanation: `Frase practicada: "${target}" (${v.exampleEs || v.spanish}).`,
+        });
+      }
+    });
+  }
+
+  const chosenSpeaking = shuffle(speakingCandidates).slice(0, 1);
+  const remainingSlots = Math.max(0, desiredNonDialogue - chosenSpeaking.length);
+  const selectedGen = shuffle(generatedExercises).slice(0, remainingSlots);
+
+  const randomizedNonDialogue = [...nonDialogueBase, ...selectedGen, ...chosenSpeaking]
     .slice(0, targetCount - dialogueExercises.length)
     .map((ex) => {
       if (

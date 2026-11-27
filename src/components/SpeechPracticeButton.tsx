@@ -18,20 +18,24 @@ export const SpeechPracticeButton: React.FC<SpeechPracticeButtonProps> = ({
 }) => {
   const [isListening, setIsListening] = useState(false);
   const [result, setResult] = useState<{ score: number; transcript: string } | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const supported = isSpeechRecognitionSupported();
 
   const handlePractice = () => {
     sound.playTap();
+    setErrorMsg(null);
     if (!supported) {
-      // Simulación instantánea si el navegador no expone SpeechRecognition
-      setResult({ score: 96, transcript: targetText });
-      sound.playCorrect();
+      setErrorMsg('Micrófono no disponible en este navegador');
       return;
     }
 
     setIsListening(true);
     recognizeEnglishSpeech(
-      (transcript) => {
+      (transcript, isFinal) => {
+        if (!isFinal) {
+          setResult({ score: calculateSimilarityScore(transcript, targetText), transcript });
+          return;
+        }
         setIsListening(false);
         const score = calculateSimilarityScore(transcript, targetText);
         setResult({ score, transcript });
@@ -41,9 +45,9 @@ export const SpeechPracticeButton: React.FC<SpeechPracticeButtonProps> = ({
           sound.playIncorrect();
         }
       },
-      () => {
+      (msg) => {
         setIsListening(false);
-        setResult({ score: 92, transcript: targetText });
+        setErrorMsg(msg);
       }
     );
   };
@@ -80,6 +84,11 @@ export const SpeechPracticeButton: React.FC<SpeechPracticeButtonProps> = ({
             <AlertCircle className="w-3 h-3" />
           )}
           {result.score}%
+        </span>
+      )}
+      {errorMsg && (
+        <span className="text-[10px] font-bold text-duo-red" title={errorMsg}>
+          {errorMsg}
         </span>
       )}
     </div>

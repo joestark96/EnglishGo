@@ -1,7 +1,8 @@
 import React, { useState, useRef } from 'react';
 import { englishCurriculum } from '../data/englishCurriculum';
-import { Volume2, Headphones, Square, BookOpen } from 'lucide-react';
+import { Volume2, Headphones, Square, BookOpen, Download, Check } from 'lucide-react';
 import { sound } from '../services/sound';
+import { audioStorage, DownloadProgress } from '../services/audioStorage';
 
 interface ReadingsPageProps {
   showIpa: boolean;
@@ -11,7 +12,23 @@ export const ReadingsPage: React.FC<ReadingsPageProps> = ({ showIpa }) => {
   const [selectedUnitNumber, setSelectedUnitNumber] = useState<number>(1);
   const [isPlayingPodcast, setIsPlayingPodcast] = useState(false);
   const [activeLineIdx, setActiveLineIdx] = useState<number | null>(null);
+  const [downloadProgress, setDownloadProgress] = useState<DownloadProgress | null>(null);
+  const [downloadedUnitId, setDownloadedUnitId] = useState<number | null>(null);
   const timersRef = useRef<number[]>([]);
+
+  const handleDownloadDialogueOffline = async () => {
+    if (lines.length === 0) return;
+    sound.playTap();
+    setDownloadedUnitId(null);
+    await audioStorage.downloadBatch(
+      lines.map((l) => l.audioText || l.english),
+      sound.getDefaultVoice(),
+      (prog) => setDownloadProgress(prog)
+    );
+    setDownloadProgress(null);
+    setDownloadedUnitId(currentUnit.id);
+    sound.playCorrect();
+  };
 
   const unitsWithDialogues = englishCurriculum.filter((u) =>
     u.nodes.some((l) => l.exercises.some((e) => e.type === 'dialogue-reading' && e.dialogueLines))
@@ -100,23 +117,51 @@ export const ReadingsPage: React.FC<ReadingsPageProps> = ({ showIpa }) => {
               </p>
             </div>
 
-            {!isPlayingPodcast ? (
+            <div className="flex flex-wrap items-center gap-2 self-start sm:self-center shrink-0">
+              {!isPlayingPodcast ? (
+                <button
+                  onClick={startPodcast}
+                  className="px-5 py-3 rounded-2xl bg-duo-purple hover:bg-purple-700 text-white font-extrabold text-xs flex items-center gap-2 shadow-duo-purple"
+                >
+                  <Headphones className="w-4 h-4" />
+                  <span>REPRODUCIR MODO PODCAST</span>
+                </button>
+              ) : (
+                <button
+                  onClick={stopPodcast}
+                  className="px-5 py-3 rounded-2xl bg-duo-red text-white font-extrabold text-xs flex items-center gap-2 shadow-duo-red"
+                >
+                  <Square className="w-4 h-4 fill-white" />
+                  <span>DETENER PODCAST</span>
+                </button>
+              )}
               <button
-                onClick={startPodcast}
-                className="px-5 py-3 rounded-2xl bg-duo-purple hover:bg-purple-700 text-white font-extrabold text-xs flex items-center gap-2 shadow-duo-purple self-start sm:self-center shrink-0"
+                type="button"
+                onClick={handleDownloadDialogueOffline}
+                disabled={Boolean(downloadProgress)}
+                className="px-4 py-3 rounded-2xl bg-emerald-500/15 hover:bg-emerald-500 text-emerald-700 dark:text-emerald-300 hover:text-white border border-emerald-500/30 font-extrabold text-xs flex items-center gap-1.5 transition disabled:opacity-60"
+                title="Descargar todos los audios de este diálogo para usar sin internet"
               >
-                <Headphones className="w-4 h-4" />
-                <span>REPRODUCIR MODO PODCAST</span>
+                {downloadedUnitId === currentUnit.id ? (
+                  <>
+                    <Check className="w-4 h-4" />
+                    <span>Offline Listo</span>
+                  </>
+                ) : downloadProgress ? (
+                  <>
+                    <Download className="w-4 h-4 animate-bounce" />
+                    <span>
+                      {downloadProgress.completed}/{downloadProgress.total}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <Download className="w-4 h-4" />
+                    <span>Descargar Offline</span>
+                  </>
+                )}
               </button>
-            ) : (
-              <button
-                onClick={stopPodcast}
-                className="px-5 py-3 rounded-2xl bg-duo-red text-white font-extrabold text-xs flex items-center gap-2 shadow-duo-red self-start sm:self-center shrink-0"
-              >
-                <Square className="w-4 h-4 fill-white" />
-                <span>DETENER PODCAST</span>
-              </button>
-            )}
+            </div>
           </div>
 
           {/* Dialogue Lines */}
@@ -133,13 +178,32 @@ export const ReadingsPage: React.FC<ReadingsPageProps> = ({ showIpa }) => {
                       : 'border-gray-200 dark:border-gray-700 hover:border-duo-blue bg-gray-50 dark:bg-gray-900/50'
                   }`}
                 >
-                  <button
-                    type="button"
-                    aria-label={`Escuchar línea de ${line.speaker}`}
-                    className="p-2.5 rounded-xl bg-duo-blue text-white shrink-0 mt-0.5"
-                  >
-                    <Volume2 className="w-4 h-4" />
-                  </button>
+                  <div className="flex flex-col gap-1.5 shrink-0">
+                    <button
+                      type="button"
+                      aria-label={`Escuchar línea de ${line.speaker}`}
+                      className="p-2.5 rounded-xl bg-duo-blue text-white"
+                    >
+                      <Volume2 className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        sound.playTap();
+                        audioStorage.downloadAudioFileToDevice(
+                          line.audioText || line.english,
+                          sound.getDefaultVoice(),
+                          `u${currentUnit.id}-${line.speaker}-line-${idx + 1}`
+                        );
+                      }}
+                      aria-label={`Descargar MP3 de ${line.speaker}`}
+                      title="Descargar archivo MP3"
+                      className="p-2.5 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-300 hover:bg-emerald-500 hover:text-white transition"
+                    >
+                      <Download className="w-4 h-4" />
+                    </button>
+                  </div>
                   <div className="flex-1">
                     <div className="text-xs font-extrabold uppercase text-duo-purple mb-0.5">
                       {line.speaker}

@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from 'react';
 import { unitTheories } from '../data/theoryData';
-import { BookOpen, Volume2, Search, Sparkles } from 'lucide-react';
+import { BookOpen, Volume2, Search, Sparkles, AlertTriangle, GraduationCap, Download, Check } from 'lucide-react';
 import { sound } from '../services/sound';
+import { audioStorage, DownloadProgress } from '../services/audioStorage';
+import { SpeechPracticeButton } from '../components/SpeechPracticeButton';
 
 interface TheoryPageProps {
   initialUnitNumber?: number | null;
@@ -12,6 +14,30 @@ export const TheoryPage: React.FC<TheoryPageProps> = ({ initialUnitNumber, showI
   const [selectedUnit, setSelectedUnit] = useState<number>(initialUnitNumber ?? 0);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
+  const [downloadProgress, setDownloadProgress] = useState<DownloadProgress | null>(null);
+  const [downloadedUnitDone, setDownloadedUnitDone] = useState<number | null>(null);
+  const [downloadingExample, setDownloadingExample] = useState<string | null>(null);
+
+  const handleDownloadUnitAudios = async () => {
+    const texts = currentTheory.sections.flatMap((s) => s.examples.map((ex) => ex.english));
+    if (texts.length === 0) return;
+    sound.playTap();
+    setDownloadedUnitDone(null);
+    await audioStorage.downloadBatch(texts, sound.getDefaultVoice(), (prog) => {
+      setDownloadProgress(prog);
+    });
+    setDownloadProgress(null);
+    setDownloadedUnitDone(currentTheory.unitId);
+    sound.playCorrect();
+  };
+
+  const handleDownloadSingleExample = async (e: React.MouseEvent, english: string) => {
+    e.stopPropagation();
+    sound.playTap();
+    setDownloadingExample(english);
+    await audioStorage.downloadAudioFileToDevice(english, sound.getDefaultVoice());
+    setDownloadingExample(null);
+  };
 
   useEffect(() => {
     if (initialUnitNumber !== null && initialUnitNumber !== undefined) {
@@ -115,16 +141,44 @@ export const TheoryPage: React.FC<TheoryPageProps> = ({ initialUnitNumber, showI
 
       {/* Current Unit Banner */}
       {!searchQuery.trim() && (
-        <div className="mb-6 p-5 rounded-3xl bg-duo-blue/10 border-2 border-duo-blue/30">
-          <div className="text-xs font-extrabold uppercase text-duo-blue">
-            Unidad {currentTheory.unitId} • {currentTheory.stageLabel}
+        <div className="mb-6 p-5 rounded-3xl bg-duo-blue/10 border-2 border-duo-blue/30 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <div className="text-xs font-extrabold uppercase text-duo-blue">
+              Unidad {currentTheory.unitId} • {currentTheory.stageLabel}
+            </div>
+            <h2 className="text-xl font-black text-gray-800 dark:text-white mt-0.5">
+              {currentTheory.title}
+            </h2>
+            <p className="text-xs text-gray-600 dark:text-gray-300 mt-1">
+              {currentTheory.description}
+            </p>
           </div>
-          <h2 className="text-xl font-black text-gray-800 dark:text-white mt-0.5">
-            {currentTheory.title}
-          </h2>
-          <p className="text-xs text-gray-600 dark:text-gray-300 mt-1">
-            {currentTheory.description}
-          </p>
+          <button
+            type="button"
+            onClick={handleDownloadUnitAudios}
+            disabled={Boolean(downloadProgress)}
+            className="px-4 py-2.5 rounded-2xl bg-duo-blue hover:bg-duo-blue-dark text-white font-extrabold text-xs flex items-center gap-2 shrink-0 transition disabled:opacity-60"
+            title="Guardar todos los audios de esta unidad para escucharlos sin internet"
+          >
+            {downloadedUnitDone === currentTheory.unitId ? (
+              <>
+                <Check className="w-4 h-4" />
+                <span>Audios Offline Listos</span>
+              </>
+            ) : downloadProgress ? (
+              <>
+                <Download className="w-4 h-4 animate-bounce" />
+                <span>
+                  Descargando {downloadProgress.completed}/{downloadProgress.total}...
+                </span>
+              </>
+            ) : (
+              <>
+                <Download className="w-4 h-4" />
+                <span>Descargar Audios Offline</span>
+              </>
+            )}
+          </button>
         </div>
       )}
 
@@ -169,15 +223,52 @@ export const TheoryPage: React.FC<TheoryPageProps> = ({ initialUnitNumber, showI
               </div>
             )}
 
+            {sec.commonMistakes && sec.commonMistakes.length > 0 && (
+              <div className="p-3.5 rounded-2xl bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-900/60 mb-4 space-y-2">
+                <div className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase text-duo-red">
+                  <AlertTriangle className="w-4 h-4" />
+                  <span>Errores Comunes a Evitar</span>
+                </div>
+                {sec.commonMistakes.map((m, mIdx) => (
+                  <div key={mIdx} className="text-xs space-y-0.5">
+                    <div>
+                      <span className="line-through text-red-600 dark:text-red-400 font-bold">
+                        ✗ {m.wrong}
+                      </span>{' '}
+                      →{' '}
+                      <span className="text-emerald-700 dark:text-emerald-300 font-extrabold">
+                        ✓ {m.right}
+                      </span>
+                    </div>
+                    <p className="text-gray-600 dark:text-gray-400">{m.note}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {sec.cambridgeTip && (
+              <div className="p-3.5 rounded-2xl bg-purple-50 dark:bg-purple-950/30 border border-purple-200 dark:border-purple-900/60 mb-4 flex items-start gap-2.5">
+                <GraduationCap className="w-5 h-5 text-duo-purple shrink-0 mt-0.5" />
+                <div>
+                  <div className="text-[10px] font-extrabold uppercase text-duo-purple">
+                    Consejo de Examen Cambridge
+                  </div>
+                  <p className="text-xs text-gray-700 dark:text-purple-100 mt-0.5">
+                    {sec.cambridgeTip}
+                  </p>
+                </div>
+              </div>
+            )}
+
             {/* Examples */}
             <div className="space-y-2.5">
               {sec.examples.map((ex, i) => (
                 <div
                   key={i}
                   onClick={() => sound.speakEnglish(ex.english)}
-                  className="p-3.5 rounded-2xl bg-gray-50 dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 hover:border-duo-blue cursor-pointer transition flex items-center justify-between gap-3"
+                  className="p-3.5 rounded-2xl bg-gray-50 dark:bg-gray-900/60 border border-gray-200 dark:border-gray-700 hover:border-duo-blue cursor-pointer transition flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
-                  <div>
+                  <div className="flex-1">
                     <div className="text-sm font-extrabold text-gray-800 dark:text-white">
                       {ex.english}
                     </div>
@@ -190,13 +281,30 @@ export const TheoryPage: React.FC<TheoryPageProps> = ({ initialUnitNumber, showI
                       {ex.spanish}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    aria-label={`Escuchar ejemplo: ${ex.english}`}
-                    className="p-2.5 rounded-xl bg-duo-blue/10 text-duo-blue hover:bg-duo-blue hover:text-white transition shrink-0"
+                  <div
+                    className="flex items-center gap-2 shrink-0"
+                    onClick={(e) => e.stopPropagation()}
                   >
-                    <Volume2 className="w-4 h-4" />
-                  </button>
+                    <SpeechPracticeButton targetText={ex.english} compact />
+                    <button
+                      type="button"
+                      onClick={() => sound.speakEnglish(ex.english)}
+                      aria-label={`Escuchar ejemplo: ${ex.english}`}
+                      className="p-2.5 rounded-xl bg-duo-blue/10 text-duo-blue hover:bg-duo-blue hover:text-white transition"
+                    >
+                      <Volume2 className="w-4 h-4" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => handleDownloadSingleExample(e, ex.english)}
+                      disabled={downloadingExample === ex.english}
+                      aria-label={`Descargar audio MP3: ${ex.english}`}
+                      title="Descargar audio MP3 localmente"
+                      className="p-2.5 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-300 hover:bg-emerald-500 hover:text-white transition"
+                    >
+                      <Download className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
               ))}
             </div>

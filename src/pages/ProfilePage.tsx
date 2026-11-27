@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { UserProfile } from '../types';
-import { CHARACTER_VOICES } from '../services/sound';
+import { CHARACTER_VOICES, sound } from '../services/sound';
+import { audioStorage, DownloadProgress } from '../services/audioStorage';
+import { unitTheories } from '../data/theoryData';
 import { getDailyQuestStats, getLocalDateKey } from '../utils/dateUtils';
 import {
   Flame,
@@ -13,8 +15,10 @@ import {
   RotateCcw,
   CheckCircle2,
   Award,
+  Download,
+  Trash2,
+  HardDrive,
 } from 'lucide-react';
-import { sound } from '../services/sound';
 
 interface ProfilePageProps {
   profile: UserProfile;
@@ -33,6 +37,41 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
 }) => {
   const dailyStats = getDailyQuestStats(getLocalDateKey());
   const [claimedQuests, setClaimedQuests] = useState<string[]>([]);
+  const [audioStats, setAudioStats] = useState<{ count: number; totalBytes: number }>({
+    count: 0,
+    totalBytes: 0,
+  });
+  const [packProgress, setPackProgress] = useState<DownloadProgress | null>(null);
+
+  const refreshAudioStats = async () => {
+    const stats = await audioStorage.getStats();
+    setAudioStats(stats);
+  };
+
+  useEffect(() => {
+    refreshAudioStats();
+  }, []);
+
+  const handleDownloadCoreAudios = async () => {
+    sound.playTap();
+    const texts = unitTheories.flatMap((u) =>
+      u.sections.flatMap((s) => s.examples.map((ex) => ex.english))
+    );
+    await audioStorage.downloadBatch(
+      texts,
+      profile.preferredVoiceId || 'emily',
+      (prog) => setPackProgress(prog)
+    );
+    setPackProgress(null);
+    await refreshAudioStats();
+    sound.playCorrect();
+  };
+
+  const handleClearAudioCache = async () => {
+    sound.playTap();
+    await audioStorage.clearAll();
+    await refreshAudioStats();
+  };
 
   const quests = [
     {
@@ -260,6 +299,78 @@ export const ProfilePage: React.FC<ProfilePageProps> = ({
               <span>{profile.darkMode ? 'Modo Claro' : 'Modo Oscuro'}</span>
             </button>
           </div>
+        </div>
+      </div>
+
+      {/* Local Offline Audio Manager */}
+      <div className="p-6 rounded-3xl bg-white dark:bg-gray-800 border-2 border-gray-200 dark:border-gray-700 space-y-4">
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <h2 className="text-lg font-black text-gray-800 dark:text-white flex items-center gap-2">
+              <HardDrive className="w-5 h-5 text-emerald-500" />
+              Audios Locales (Modo Offline)
+            </h2>
+            <p className="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
+              Los audios descargados se guardan en tu dispositivo para reproducirse sin conexión a internet.
+            </p>
+          </div>
+          <div className="text-right shrink-0">
+            <div className="text-sm font-black text-emerald-600 dark:text-emerald-400">
+              {audioStats.count} audios
+            </div>
+            <div className="text-[11px] font-bold text-gray-400">
+              {(audioStats.totalBytes / (1024 * 1024)).toFixed(2)} MB
+            </div>
+          </div>
+        </div>
+
+        {packProgress && (
+          <div className="space-y-1.5">
+            <div className="flex justify-between text-xs font-bold text-gray-600 dark:text-gray-300">
+              <span>Descargando paquete de teoría (Unidades 0–23)...</span>
+              <span>
+                {packProgress.completed}/{packProgress.total}
+              </span>
+            </div>
+            <div className="w-full h-2.5 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-emerald-500 transition-all"
+                style={{
+                  width: `${Math.round(
+                    (packProgress.completed / Math.max(1, packProgress.total)) * 100
+                  )}%`,
+                }}
+              />
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-wrap gap-2.5">
+          <button
+            type="button"
+            disabled={Boolean(packProgress)}
+            onClick={handleDownloadCoreAudios}
+            className="px-4 py-2.5 rounded-2xl bg-emerald-500 hover:bg-emerald-600 text-white font-extrabold text-xs flex items-center gap-2 transition disabled:opacity-60"
+          >
+            <Download className="w-4 h-4" />
+            <span>
+              {packProgress
+                ? `Descargando ${packProgress.completed}/${packProgress.total}...`
+                : 'Descargar Audios de Teoría (0–23)'}
+            </span>
+          </button>
+
+          {audioStats.count > 0 && (
+            <button
+              type="button"
+              disabled={Boolean(packProgress)}
+              onClick={handleClearAudioCache}
+              className="px-4 py-2.5 rounded-2xl bg-gray-100 dark:bg-gray-700 hover:bg-red-50 dark:hover:bg-red-950/40 text-gray-700 dark:text-gray-200 hover:text-duo-red font-extrabold text-xs flex items-center gap-1.5 transition"
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>Limpiar caché local</span>
+            </button>
+          )}
         </div>
       </div>
 

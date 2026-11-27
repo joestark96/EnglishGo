@@ -74,34 +74,71 @@ export function isSpeechRecognitionSupported(): boolean {
 }
 
 export function recognizeEnglishSpeech(
-  onResult: (transcript: string) => void,
+  onResult: (transcript: string, isFinal?: boolean) => void,
   onError: (message: string) => void
 ): () => void {
   const w = window as unknown as Record<string, any>;
   const SpeechRecognitionCtor = w.SpeechRecognition || w.webkitSpeechRecognition;
 
   if (!SpeechRecognitionCtor) {
-    onError('Tu navegador no soporta reconocimiento de voz directo. Puedes usar el modo de evaluación escrita o simulada.');
+    onError(
+      'Tu navegador no soporta reconocimiento de voz directo. Puedes usar Chrome/Edge o evaluar tu respuesta por escrito.'
+    );
     return () => {};
   }
 
   const recognition = new SpeechRecognitionCtor();
   recognition.lang = 'en-US';
-  recognition.interimResults = false;
-  recognition.maxAlternatives = 1;
+  recognition.interimResults = true;
+  recognition.maxAlternatives = 2;
+
+  let finished = false;
 
   recognition.onresult = (event: any) => {
-    const transcript = event.results?.[0]?.[0]?.transcript || '';
-    onResult(transcript);
+    const resultList = event.results;
+    if (!resultList || resultList.length === 0) return;
+    const last = resultList[resultList.length - 1];
+    const transcript = last?.[0]?.transcript || '';
+    const isFinal = Boolean(last?.isFinal);
+    if (isFinal) {
+      finished = true;
+    }
+    onResult(transcript, isFinal);
   };
 
   recognition.onerror = (event: any) => {
-    onError(`No se pudo capturar la voz (${event.error || 'error'}). Puedes intentarlo de nuevo o escribir la frase.`);
+    finished = true;
+    const code = event?.error || 'error';
+    const friendlyMessages: Record<string, string> = {
+      'not-allowed':
+        'Permiso de micrófono denegado. Actívalo en el navegador para usar el reconocimiento de voz.',
+      'no-speech': 'No se detectó voz. Acércate al micrófono e inténtalo de nuevo.',
+      'audio-capture': 'No se encontró un micrófono disponible.',
+      network: 'Error de red en el reconocimiento de voz. Puedes intentar de nuevo o escribir.',
+      aborted: 'Reconocimiento cancelado.',
+    };
+    onError(
+      friendlyMessages[code] ||
+        `No se pudo capturar la voz (${code}). Puedes intentarlo de nuevo o escribir la frase.`
+    );
   };
 
-  recognition.start();
+  recognition.onend = () => {
+    if (!finished) {
+      finished = true;
+      onError('No se detectó voz suficiente. Intenta hablar más claro o cerca del micrófono.');
+    }
+  };
+
+  try {
+    recognition.start();
+  } catch {
+    onError('No se pudo iniciar el micrófono. Verifica los permisos.');
+    return () => {};
+  }
 
   return () => {
+    finished = true;
     try {
       recognition.stop();
     } catch {
